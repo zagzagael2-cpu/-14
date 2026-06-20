@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>전자랜드 울산점 - 가전 견적 시스템</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- 카카오(다음) 주소 검색 API -->
+    <script src="https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        
+        /* 인쇄 시 레이아웃 및 텍스트 잘림 방지 완벽 처리 */
+        @media print {
+            body { background-color: white !important; margin: 0; padding: 0; }
+            .print-hide { display: none !important; }
+            * {
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
+            .print-no-shadow { box-shadow: none !important; border: none !important; }
+            input { 
+                border: none !important; background: transparent !important; box-shadow: none !important; 
+                text-overflow: clip !important; white-space: nowrap !important;
+            }
+            /* 인쇄 시 스크롤바 숨김 및 너비 100% 강제 */
+            .overflow-x-auto { overflow: visible !important; }
+            .max-w-6xl { max-width: 100% !important; margin: 0 !important; }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        const parseNum = (val) => parseInt(String(val).replace(/[^0-9-]/g, '')) || 0;
+        const formatNum = (num) => num === 0 ? '0' : num.toLocaleString('ko-KR');
+        const formatMinusNum = (num) => num === 0 ? '0' : (num > 0 ? '-' : '') + Math.abs(num).toLocaleString('ko-KR');
+        
+        // 오늘 날짜 가져오기 (YYYY-MM-DD)
+        const getToday = () => {
+            const tzOffset = new Date().getTimezoneOffset() * 60000;
+            return new Date(Date.now() - tzOffset).toISOString().split('T')[0];
+        };
+
+        const getEmptyProducts = () => [
+            { id: 1, name: '냉장고', model: '', price: '0', discount: '0', cashback: '0', add1: '0', add2: '0', cashbackClass: '' },
+            { id: 2, name: '세탁기', model: '', price: '0', discount: '0', cashback: '0', add1: '0', add2: '0', cashbackClass: '' },
+            { id: 3, name: '에어컨', model: '', price: '0', discount: '0', cashback: '0', add1: '0', add2: '0', cashbackClass: '' },
+            { id: 4, name: 'TV', model: '', price: '0', discount: '0', cashback: '0', add1: '0', add2: '0', cashbackClass: 'text-green-600 font-medium' },
+            { id: 5, name: '', model: '', price: '0', discount: '0', cashback: '0', add1: '0', add2: '0', cashbackClass: '' },
+        ];
+
+        // 하단 혜택 5개 기본 (명칭 빈칸)
+        const getEmptyBenefits = () => [
+            { id: 1, label: '', value: '0' },
+            { id: 2, label: '', value: '0' },
+            { id: 3, label: '', value: '0' },
+            { id: 4, label: '', value: '0' },
+            { id: 5, label: '', value: '0' },
+        ];
+
+        const initialQuoteData = {
+            docType: '견적서', // 견적서 or 계약서
+            customerName: '', phone: '', address: '', date: getToday(), delivery: '', manager: '',
+            selectedProductId: 1,
+            products: getEmptyProducts(),
+            benefits: getEmptyBenefits(),
+            memo: '',
+            summary: { totalPrice: '0', totalDiscount: '0', topCashback: '0', bottomBenefit: '0', points: '0', finalPrice: '0' }
+        };
+
+        function App() {
+            const [tabs, setTabs] = useState(() => {
+                const savedTabs = localStorage.getItem('eland_ulsan_tabs_list_v3');
+                return savedTabs ? JSON.parse(savedTabs) : [1, 2, 3];
+            });
+            const [activeTab, setActiveTab] = useState(tabs[0] || 1);
+            const [quoteData, setQuoteData] = useState(initialQuoteData);
+            const [saveStatus, setSaveStatus] = useState('');
+            
+            // UI 상태
+            const [showPrices, setShowPrices] = useState(true);
+            const [showModels, setShowModels] = useState(true);
+            const [compactBenefits, setCompactBenefits] = useState(false);
+            const [tabToDelete, setTabToDelete] = useState(null); // 삭제 확인용 모달 상태
+            
+            const fileInputRef = useRef(null);
+
+            // 상태 저장
+            useEffect(() => {
+                localStorage.setItem('eland_ulsan_tabs_list_v3', JSON.stringify(tabs));
+            }, [tabs]);
+
+            // 탭 변경 시 데이터 로드
+            useEffect(() => {
+                const savedData = localStorage.getItem(`eland_ulsan_tab_v3_${activeTab}`);
+                if (savedData) {
+                    try {
+                        const parsed = JSON.parse(savedData);
+                        setQuoteData({ ...initialQuoteData, ...parsed });
+                    } catch (e) {
+                        setQuoteData(initialQuoteData);
+                    }
+                } else {
+                    setQuoteData(initialQuoteData);
+                }
+            }, [activeTab]);
+
+            // 메시지 알림 함수 (alert 대체)
+            const displayMessage = (msg) => {
+                setSaveStatus(msg);
+                setTimeout(() => setSaveStatus(''), 3000);
+            };
+
+            const recalculateSummary = (products, benefits) => {
+                let totalPrice = 0, totalDiscount = 0, topCashback = 0, bottomBenefit = 0;
+                products.forEach(p => {
+                    totalPrice += parseNum(p.price);
+                    totalDiscount += parseNum(p.discount);
+                    topCashback += parseNum(p.cashback) + parseNum(p.add1) + parseNum(p.add2);
+                });
+                benefits.forEach(b => { bottomBenefit += parseNum(b.value); });
+                const finalPrice = totalPrice - totalDiscount - topCashback - bottomBenefit;
+                return {
+                    totalPrice: formatNum(totalPrice), totalDiscount: formatMinusNum(totalDiscount),
+                    topCashback: formatMinusNum(topCashback), bottomBenefit: formatMinusNum(bottomBenefit), finalPrice: formatNum(finalPrice)
+                };
+            };
+
+            // 다음 주소 검색 API 연동
+            const handleAddressSearch = () => {
+                if (!window.daum || !window.daum.Postcode) {
+                    displayMessage('⚠️ 주소 검색 스크립트를 불러오는 중입니다. 잠시 후 다시 시도해주세요.');
+                    return;
+                }
+                new window.daum.Postcode({
+                    oncomplete: function(data) {
+                        let fullAddress = data.roadAddress || data.jibunAddress;
+                        let extraAddress = '';
+                        if (data.bname !== '' && /[동|로|가]$/g.test(data.bname)) { extraAddress += data.bname; }
+                        if (data.buildingName !== '' && data.apartment === 'Y') { extraAddress += (extraAddress !== '' ? ', ' + data.buildingName : data.buildingName); }
+                        if (extraAddress !== '') { fullAddress += ' (' + extraAddress + ')'; }
+                        setQuoteData(prev => ({ ...prev, address: fullAddress }));
+                    }
+                }).open();
+            };
+
+            const handleSave = () => {
+                displayMessage('저장 중...');
+                setTimeout(() => {
+                    localStorage.setItem(`eland_ulsan_tab_v3_${activeTab}`, JSON.stringify(quoteData));
+                    displayMessage('✅ 안전하게 저장되었습니다!');
+                }, 300);
+            };
+
+            // 강력한 파일 복구 (Deep Search Mapping)
+            const handleFileLoad = (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const importedData = JSON.parse(e.target.result);
+                        // 어디에 데이터가 들어있든 억지로 찾아내는 로직
+                        const targetData = importedData.products ? importedData : (importedData.data || importedData);
+                        
+                        const mergedProducts = Array.isArray(targetData.products) && targetData.products.length > 0 
+                                            ? targetData.products : initialQuoteData.products;
+                        const mergedBenefits = Array.isArray(targetData.benefits) && targetData.benefits.length > 0 
+                                            ? targetData.benefits : initialQuoteData.benefits;
+                        
+                        const recoveredData = {
+                            ...initialQuoteData,
+                            ...targetData,
+                            products: mergedProducts,
+                            benefits: mergedBenefits,
+                            summary: recalculateSummary(mergedProducts, mergedBenefits) // 금액 재계산 강제 적용
+                        };
+                        
+                        setQuoteData(recoveredData);
+                        displayMessage('✅ 파일 데이터를 성공적으로 복구했습니다!');
+                    } catch (error) {
+                        displayMessage('❌ 데이터 형식이 맞지 않거나 손상된 파일입니다.');
+                    }
+                };
+                reader.readAsText(file);
+                event.target.value = '';
+            };
+
+            const handleFileExport = () => {
+                const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(quoteData));
+                const a = document.createElement('a');
+                a.href = dataStr;
+                a.download = `전자랜드_${quoteData.docType || '견적서'}_${quoteData.customerName || '고객'}.json`;
+                a.click();
+                displayMessage('✅ 백업 파일이 다운로드 되었습니다.');
+            };
+
+            const handleTabAdd = () => {
+                const newTabNum = tabs.length > 0 ? Math.max(...tabs) + 1 : 1;
+                setTabs([...tabs, newTabNum]);
+                setActiveTab(newTabNum);
+            };
+
+            const confirmRemoveTab = (tabNum) => {
+                if (tabs.length === 1) {
+                    displayMessage('⚠️ 최소 1개의 탭은 필요합니다.');
+                    return;
+                }
+                setTabToDelete(tabNum);
+            };
+
+            const executeRemoveTab = () => {
+                if (tabToDelete !== null) {
+                    const newTabs = tabs.filter(t => t !== tabToDelete);
+                    setTabs(newTabs);
+                    if (activeTab === tabToDelete) setActiveTab(newTabs[0]);
+                    localStorage.removeItem(`eland_ulsan_tab_v3_${tabToDelete}`);
+                    setTabToDelete(null);
+                    displayMessage('🗑️ 탭이 삭제되었습니다.');
+                }
+            };
+
+            const toggleDocType = () => {
+                setQuoteData(prev => ({
+                    ...prev,
+                    docType: prev.docType === '견적서' ? '계약서' : '견적서'
+                }));
+            };
+
+            const handleProductChange = (id, field, value) => {
+                let formattedValue = value;
+                if (['price', 'discount', 'cashback', 'add1', 'add2'].includes(field)) {
+                    formattedValue = formatNum(parseNum(value));
+                }
+                setQuoteData(prev => {
+                    const newProducts = prev.products.map(p => p.id === id ? { ...p, [field]: formattedValue } : p);
+                    return { ...prev, products: newProducts, summary: { ...prev.summary, ...recalculateSummary(newProducts, prev.benefits) } };
+                });
+            };
+
+            const handleBenefitChange = (id, field, value) => {
+                let formattedValue = field === 'value' ? formatNum(parseNum(value)) : value;
+                setQuoteData(prev => {
+                    const newBenefits = prev.benefits.map(b => b.id === id ? { ...b, [field]: formattedValue } : b);
+                    return { ...prev, benefits: newBenefits, summary: { ...prev.summary, ...recalculateSummary(prev.products, newBenefits) } };
+                });
+            };
+
+            // 마스킹 처리 함수
+            const maskModel = (model) => {
+                if (showModels || !model) return model;
+                if (model.length <= 4) return model;
+                return model.substring(0, 4) + '*'.repeat(model.length - 4);
+            };
+
+            return (
+                <div className="min-h-screen bg-gray-100 p-2 md:p-4 font-sans pb-20">
+                    
+                    {/* 탭 삭제 커스텀 모달 */}
+                    {tabToDelete !== null && (
+                        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 print-hide">
+                            <div className="bg-white p-6 rounded-lg shadow-xl text-center">
+                                <h3 className="text-lg font-bold mb-4">정말 탭 {tabToDelete}번을 삭제하시겠습니까?</h3>
+                                <div className="flex justify-center space-x-4">
+                                    <button onClick={executeRemoveTab} className="bg-red-500 text-white px-4 py-2 rounded hover:bg-red-600">삭제하기</button>
+                                    <button onClick={() => setTabToDelete(null)} className="bg-gray-300 text-gray-800 px-4 py-2 rounded hover:bg-gray-400">취소</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    <input type="file" ref={fileInputRef} onChange={handleFileLoad} accept=".json" className="hidden" />
+
+                    <div className="max-w-6xl mx-auto bg-white shadow-lg rounded-md overflow-hidden border border-gray-200 print:shadow-none print:border-none print:max-w-full">
+                        
+                        {/* Top Nav */}
+                        <div className="flex items-center justify-between p-3 border-b border-gray-200 bg-gray-50 print-hide">
+                            <div className="flex items-center space-x-2 text-red-600 font-bold text-lg px-2">
+                                <span className="text-2xl">⍋</span>
+                                <span>전자랜드 울산점</span>
+                            </div>
+                            <div className="flex space-x-2 text-sm items-center flex-wrap gap-y-2">
+                                {saveStatus && <span className="mr-3 text-blue-600 font-bold animate-pulse">{saveStatus}</span>}
+                                <button onClick={handleFileExport} className="px-3 py-1.5 bg-blue-50 text-blue-600 border border-blue-200 rounded flex items-center hover:bg-blue-100 transition-colors font-medium">⬇️ 백업다운</button>
+                                <button onClick={() => setShowPrices(!showPrices)} className="px-3 py-1.5 bg-white border border-gray-300 rounded hover:bg-gray-50 font-medium">{showPrices ? '◎ 금액보임' : '◉ 금액숨김'}</button>
+                                <button onClick={() => setShowModels(!showModels)} className="px-3 py-1.5 bg-white border border-gray-300 rounded hover:bg-gray-50 font-medium">{showModels ? '◨ 모델공개' : '◧ 모델숨김'}</button>
+                                <button onClick={() => fileInputRef.current.click()} className="px-3 py-1.5 bg-yellow-50 border border-yellow-200 rounded flex items-center hover:bg-yellow-100 font-medium">📁 파일열기</button>
+                                <button onClick={handleSave} className="px-4 py-1.5 bg-purple-50 text-purple-700 border border-purple-200 rounded flex items-center hover:bg-purple-100 font-bold shadow-sm">💾 저장</button>
+                                <button onClick={() => window.print()} className="px-4 py-1.5 bg-gray-800 text-white rounded hover:bg-gray-900 flex items-center font-bold shadow-sm">🖨️ 인쇄</button>
+                            </div>
+                        </div>
+
+                        {/* Tabs */}
+                        <div className="flex bg-gray-100 overflow-x-auto border-b border-gray-300 p-2 space-x-1 items-center print-hide">
+                            {tabs.map((tab) => (
+                                <div key={tab} onClick={() => setActiveTab(tab)} className={`flex items-center justify-between px-3 py-2 cursor-pointer text-sm font-medium border-t-2 border-x border-gray-200 rounded-t-sm min-w-[70px] transition-all ${activeTab === tab ? 'bg-white border-t-blue-500 text-blue-600 border-b-transparent' : 'bg-gray-200 text-gray-500 hover:bg-gray-300'}`}>
+                                    <span>견적 {tab}</span>
+                                    <span onClick={(e) => { e.stopPropagation(); confirmRemoveTab(tab); }} className="ml-3 text-lg leading-none text-gray-400 hover:text-red-600 rounded px-1">×</span>
+                                </div>
+                            ))}
+                            <button onClick={handleTabAdd} className="ml-2 px-3 py-1.5 bg-white border border-gray-300 rounded hover:bg-gray-50 text-gray-600 font-bold shadow-sm">+ 새 견적</button>
+                        </div>
+
+                        {}
+                        <div className="p-4 print:p-0">
+                            <div className="bg-[#242938] text-white rounded-lg p-5 mb-6 shadow-sm print:bg-white print:text-black print:border-b-2 print:border-black print:rounded-none print:shadow-none">
+                                <div className="flex justify-between items-center mb-4 border-b border-gray-600 print:border-black pb-4">
+                                    <div className="flex items-center space-x-3">
+                                        <div className="w-1.5 h-6 bg-red-500 print:bg-black"></div>
+                                        <h2 className="text-3xl font-bold">{quoteData.docType}</h2>
+                                        <button onClick={toggleDocType} className="text-xs border border-gray-500 px-2 py-1 rounded text-gray-400 hover:bg-gray-700 print-hide cursor-pointer">전환</button>
+                                        <span className="text-gray-400 text-sm print:text-gray-800">전자랜드 울산점</span>
+                                    </div>
+                                    <div className="text-right flex items-center">
+                                        <span className="text-gray-400 text-sm mr-4 print:text-black font-bold">최종 혜택가</span>
+                                        {/* 최종 혜택가 텍스트 잘림 완벽 방지를 위한 래퍼 넓게 설정 */}
+                                        <span className="text-5xl font-extrabold text-red-500 print:text-black flex items-center justify-end min-w-[250px] w-full max-w-[400px]">
+                                            <input type={showPrices ? "text" : "password"} value={quoteData.summary.finalPrice} readOnly className="bg-transparent text-right outline-none w-full border-none pointer-events-none" />
+                                        </span>
+                                        <span className="text-xl font-normal text-white print:text-black ml-1">원</span>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 print:grid-cols-4 print:gap-2">
+                                    <div className="border border-gray-600 rounded p-3 bg-[#2a3040] print:bg-white print:border-gray-300">
+                                        <div className="text-xs text-gray-400 print:text-gray-600 mb-1">고객명</div>
+                                        <input type="text" value={quoteData.customerName} onChange={(e) => setQuoteData({...quoteData, customerName: e.target.value})} className="font-bold text-lg bg-transparent outline-none w-full text-white print:text-black" />
+                                    </div>
+                                    <div className="border border-gray-600 rounded p-3 bg-[#2a3040] print:bg-white print:border-gray-300">
+                                        <div className="text-xs text-gray-400 print:text-gray-600 mb-1">연락처</div>
+                                        <input type="text" value={quoteData.phone} onChange={(e) => setQuoteData({...quoteData, phone: e.target.value})} className="font-bold text-lg bg-transparent outline-none w-full text-white print:text-black" />
+                                    </div>
+                                    <div className="border border-gray-600 rounded p-3 bg-[#2a3040] print:bg-white print:border-gray-300 md:col-span-2 relative">
+                                        <div className="flex justify-between border-b border-gray-600 print:border-gray-300 pb-2 mb-2">
+                                            <div className="text-xs text-gray-400 print:text-gray-600">{quoteData.docType === '계약서' ? '계약일' : '견적일'}</div>
+                                            <input type="date" value={quoteData.date} onChange={(e) => setQuoteData({...quoteData, date: e.target.value})} className="bg-transparent text-right outline-none text-white print:text-black cursor-pointer font-bold" />
+                                        </div>
+                                        <div className="flex items-center justify-between">
+                                            <div className="text-xs text-gray-400 print:text-gray-600 mr-2 shrink-0">배송주소:</div>
+                                            <input type="text" value={quoteData.address} onChange={(e) => setQuoteData({...quoteData, address: e.target.value})} placeholder="주소를 검색하거나 입력하세요" className="text-sm bg-transparent outline-none w-full text-white print:text-black" />
+                                            <button onClick={handleAddressSearch} className="ml-2 text-xs bg-gray-600 hover:bg-gray-500 text-white px-2 py-1 rounded print-hide shrink-0 whitespace-nowrap">주소 검색</button>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="mt-4 flex justify-end items-center space-x-2 print:justify-start">
+                                    <span className="text-xs text-gray-400 print:text-gray-600">지점/담당: 전자랜드 울산점 /</span>
+                                    <input type="text" value={quoteData.manager} onChange={(e) => setQuoteData({...quoteData, manager: e.target.value})} placeholder="(담당자 입력)" className="font-bold bg-transparent outline-none w-24 text-white print:text-black border-b border-gray-600 print:border-gray-300 focus:border-white" />
+                                </div>
+                            </div>
+
+                            {}
+                            <div className="mb-6 overflow-x-auto print:overflow-visible">
+                                <table className="w-full text-sm text-center min-w-[800px] print:min-w-full">
+                                    <thead>
+                                        <tr className="border-y-2 border-gray-300 bg-white print:bg-gray-100">
+                                            <th className="py-3 px-2 text-left text-gray-600 w-1/6">품목</th>
+                                            <th className="py-3 px-2 text-left text-gray-600 w-1/4">모델명</th>
+                                            <th className="py-3 px-2 text-gray-600">금액</th>
+                                            <th className="py-3 px-2 text-red-500">할인</th>
+                                            <th className="py-3 px-2 text-green-600">기본캐시백</th>
+                                            <th className="py-3 px-2 text-purple-600">추가1 <span className="text-xs">×</span></th>
+                                            <th className="py-3 px-2 text-purple-600">추가2 <span className="text-xs">×</span></th>
+                                            <th className="py-3 px-2 text-blue-500 print-hide w-10"></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-gray-200">
+                                        {quoteData.products.map((row, idx) => (
+                                            <tr key={row.id} className="hover:bg-gray-50">
+                                                <td className="py-3 px-2 flex items-center text-left">
+                                                    <button onClick={() => setQuoteData(prev => ({...prev, products: prev.products.filter(p => p.id !== row.id)}))} className="text-gray-300 hover:text-red-500 mr-2 print-hide">🗑️</button>
+                                                    <input type="text" value={row.name} onChange={(e) => handleProductChange(row.id, 'name', e.target.value)} placeholder="품목" className="w-16 bg-transparent outline-none font-bold" />
+                                                </td>
+                                                <td className="py-3 px-2 text-left">
+                                                    <input type="text" value={maskModel(row.model)} onChange={(e) => { if(showModels) handleProductChange(row.id, 'model', e.target.value); }} disabled={!showModels} className={`w-full bg-transparent outline-none font-bold ${!showModels && row.model.length > 4 ? 'text-gray-500' : ''}`} />
+                                                </td>
+                                                <td className="py-3 px-2">
+                                                    <input type={showPrices ? "text" : "password"} value={row.price} onChange={(e) => handleProductChange(row.id, 'price', e.target.value)} className="w-full text-right bg-transparent outline-none" />
+                                                </td>
+                                                <td className="py-3 px-2">
+                                                    <input type={showPrices ? "text" : "password"} value={row.discount} onChange={(e) => handleProductChange(row.id, 'discount', e.target.value)} className="w-full text-right text-gray-500 bg-transparent outline-none" />
+                                                </td>
+                                                <td className="py-3 px-2">
+                                                    <input type={showPrices ? "text" : "password"} value={row.cashback} onChange={(e) => handleProductChange(row.id, 'cashback', e.target.value)} className="w-full text-right bg-transparent outline-none" />
+                                                </td>
+                                                <td className="py-3 px-2">
+                                                    <input type={showPrices ? "text" : "password"} value={row.add1} onChange={(e) => handleProductChange(row.id, 'add1', e.target.value)} className="w-full text-right text-gray-500 bg-transparent outline-none" />
+                                                </td>
+                                                <td className="py-3 px-2">
+                                                    <input type={showPrices ? "text" : "password"} value={row.add2} onChange={(e) => handleProductChange(row.id, 'add2', e.target.value)} className="w-full text-right text-gray-500 bg-transparent outline-none" />
+                                                </td>
+                                                <td className="print-hide"></td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                                <div className="flex justify-center mt-4 print-hide">
+                                    <button onClick={() => setQuoteData(prev => ({...prev, products: [...prev.products, {id: Date.now(), name: '', model: '', price:'0', discount:'0', cashback:'0', add1:'0', add2:'0'}]}))} className="flex items-center text-blue-500 border border-blue-300 rounded-full px-5 py-2 text-sm hover:bg-blue-50 font-bold shadow-sm">
+                                        + 빈 품목 추가
+                                    </button>
+                                </div>
+                            </div>
+
+                            {}
+                            <div className="bg-blue-50/30 border border-blue-100 rounded-lg p-4 mb-6 print:border-gray-300 print:bg-white">
+                                <div className="flex justify-between items-center mb-4">
+                                    <div className="flex items-center text-blue-600 font-bold text-sm print:text-black">
+                                        하단 추가 혜택 (자동 합산)
+                                    </div>
+                                    <div className="flex space-x-2 print-hide">
+                                        <button onClick={() => setQuoteData(prev => ({...prev, benefits: [...prev.benefits, {id: Date.now(), label:'', value:'0'}]}))} className="text-blue-600 font-bold border border-blue-300 bg-white rounded px-3 py-1.5 text-xs hover:bg-blue-50">+ 혜택 추가</button>
+                                        <button onClick={() => setCompactBenefits(!compactBenefits)} className="text-gray-600 border border-gray-300 bg-white rounded px-3 py-1.5 text-xs hover:bg-gray-50">{compactBenefits ? '∨ 자세히' : '^ 간략히'}</button>
+                                    </div>
+                                </div>
+
+                                {!compactBenefits ? (
+                                    <div className="grid grid-cols-2 md:grid-cols-5 gap-3 print:grid-cols-5">
+                                        {quoteData.benefits.map((item) => (
+                                            <div key={item.id} className="relative bg-white border border-blue-200 print:border-gray-300 rounded p-3 text-center shadow-sm group">
+                                                <button onClick={() => setQuoteData(prev => ({...prev, benefits: prev.benefits.filter(b => b.id !== item.id), summary: recalculateSummary(prev.products, prev.benefits.filter(b => b.id !== item.id))}))} className="absolute top-1 right-1 text-gray-300 hover:text-red-500 opacity-0 group-hover:opacity-100 print-hide">✖</button>
+                                                <input type="text" value={item.label} onChange={(e) => handleBenefitChange(item.id, 'label', e.target.value)} placeholder="혜택명 입력" className="text-gray-700 text-xs mb-1 w-full text-center bg-transparent outline-none border-b border-dashed border-gray-300 print:border-none font-bold" />
+                                                <input type={showPrices ? "text" : "password"} value={item.value} onChange={(e) => handleBenefitChange(item.id, 'value', e.target.value)} className="text-blue-600 print:text-black font-bold w-full text-center bg-transparent outline-none" />
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div className="bg-white border border-blue-200 print:border-gray-300 rounded p-6 text-center shadow-sm">
+                                        <div className="text-gray-500 mb-2">하단 추가 혜택 총합계</div>
+                                        <div className="text-blue-600 print:text-black font-extrabold text-3xl">
+                                            {showPrices ? quoteData.summary.bottomBenefit : '***'} <span className="text-lg">원</span>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+
+                            {}
+                            <div className="mb-8">
+                                <div className="text-xs text-gray-500 mb-2 font-bold">안내 사항 / 메모</div>
+                                <textarea value={quoteData.memo} onChange={(e) => setQuoteData({...quoteData, memo: e.target.value})} className="w-full border border-yellow-300 print:border-gray-300 bg-[#fffff8] print:bg-white rounded p-3 text-sm h-24 resize-none outline-none" placeholder="필요시 메모를 입력하세요."></textarea>
+                            </div>
+
+                            <hr className="border-gray-800 print:border-black mb-6 border-2" />
+
+                            <div className="flex flex-col items-end">
+                                <div className="w-full max-w-md">
+                                    <div className="flex justify-between items-center mb-2 text-sm border-b pb-1">
+                                        <span className="text-gray-600 font-bold">총 제품 금액</span>
+                                        <span className="font-bold text-lg flex items-center justify-end w-2/3">
+                                            <input type={showPrices ? "text" : "password"} value={quoteData.summary.totalPrice} readOnly className="text-right bg-transparent outline-none w-full pointer-events-none" /> 원
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between items-center mb-1 text-sm">
+                                        <span className="text-red-500">총 할인 혜택</span>
+                                        <span className="font-bold text-red-500 flex items-center justify-end w-2/3">
+                                            <input type={showPrices ? "text" : "password"} value={quoteData.summary.totalDiscount} readOnly className="text-right bg-transparent outline-none w-full pointer-events-none" /> 원
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between items-center mb-1 text-sm">
+                                        <span className="text-green-600">상단 캐시백 합계</span>
+                                        <span className="font-bold text-green-600 flex items-center justify-end w-2/3">
+                                            <input type={showPrices ? "text" : "password"} value={quoteData.summary.topCashback} readOnly className="text-right bg-transparent outline-none w-full pointer-events-none" /> 원
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-between items-center mb-4 text-sm">
+                                        <span className="text-blue-600">하단 추가 혜택 합계</span>
+                                        <span className="font-bold text-blue-600 flex items-center justify-end w-2/3">
+                                            <input type={showPrices ? "text" : "password"} value={quoteData.summary.bottomBenefit} readOnly className="text-right bg-transparent outline-none w-full pointer-events-none" /> 원
+                                        </span>
+                                    </div>
+                                    
+                                    <div className="flex justify-between items-center bg-gray-50 print:bg-white p-3 rounded-lg border border-gray-200 print:border-black mb-4">
+                                        <span className="text-gray-800 font-bold text-xl">최종 혜택가</span>
+                                        {/* 최종 혜택가 숫자 잘림 완벽 방지 */}
+                                        <span className="text-4xl font-extrabold text-red-600 print:text-black flex items-center justify-end w-2/3">
+                                            <input type={showPrices ? "text" : "password"} value={quoteData.summary.finalPrice} readOnly className="text-right bg-transparent outline-none w-full pointer-events-none" /> 
+                                            <span className="text-lg font-normal text-gray-600 ml-1 print:text-black">원</span>
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
